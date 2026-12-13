@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>EPA & Residency Evaluation Logbook</title>
+  <title>EPA & Residency Evaluation Logbook V2</title>
   <style>
     :root {
       --primary: #0f766e;
@@ -63,7 +63,28 @@
     .log-main { flex: 1 1 640px; }
     .log-meta { color: #475569; line-height: 1.7; }
     .empty-state { color: var(--muted); text-align: center; padding: 22px; background: #f8fafc; border-radius: 10px; }
-    .rubric-row { border-bottom: 1px solid var(--border); padding: 12px 0; }
+    .rubric-row { border-bottom: 1px solid var(--border); padding: 10px 0; }
+    .rubric-row > label { margin: 0 0 7px; color: #334155; }
+    .rating-options { display: flex; flex-wrap: wrap; gap: 6px; }
+    .rating-choice {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      margin: 0;
+      padding: 7px 10px;
+      border: 1px solid #cbd5e1;
+      border-radius: 8px;
+      background: #fff;
+      color: #475569;
+      cursor: pointer;
+      font-size: 13px;
+      font-weight: 600;
+      line-height: 1.2;
+    }
+    .rating-choice:hover { border-color: var(--primary); background: #f0fdfa; }
+    .rating-choice:has(input:checked) { border-color: var(--primary); background: var(--primary-soft); color: var(--primary); }
+    .rating-choice input { width: auto; margin: 0; padding: 0; accent-color: var(--primary); }
+    .score-progress { color: var(--muted); font-size: 13px; font-weight: 500; }
 
     @media (max-width: 720px) {
       .container { padding: 12px; }
@@ -124,6 +145,7 @@
       <div id="rubricContainer"></div>
       <div style="margin-top:14px; font-size:18px; font-weight:bold; color:var(--primary);">
         คะแนนรวม: <span id="liveTotal">0</span> / 100
+        <span id="scoreProgress" class="score-progress" style="margin-left:10px;">เลือกแล้ว 0/0 ข้อ</span>
       </div>
       <label>ความคิดเห็นเพิ่มเติม / ข้อเสนอแนะ</label>
       <textarea id="evalComment" rows="3"></textarea>
@@ -301,7 +323,7 @@ async function loadFacultyList() {
   sel.innerHTML = '<option value="">กำลังโหลดรายชื่ออาจารย์...</option>';
 
   try {
-    const res = await apiCall({ action: 'getFaculty' });
+    const res = await apiCall({ action: 'getStaff' });
     sel.innerHTML = '<option value="">-- เลือกอาจารย์ผู้ประเมิน --</option>';
     if (res.status === 'success') {
       res.data.forEach(function (staff) {
@@ -491,30 +513,22 @@ function openEval(idx) {
      <strong>รายละเอียด:</strong> ${escapeHtml(activeEvalLog.caseDetail || '-')}`;
 
   const container = document.getElementById('rubricContainer');
-  container.innerHTML = cfg.items.map(function (item) {
-    let inputHtml = '';
-    if (cfg.mode === 'weight') {
-      inputHtml = `
-        <select class="score-input" data-max="${item.max}" onchange="calcTotal()">
-          <option value="1">ดีมาก (*1) = ${item.max} คะแนน</option>
-          <option value="0.8">ดี (*0.8) = ${(item.max * 0.8).toFixed(1)} คะแนน</option>
-          <option value="0.6">พอใช้ (*0.6) = ${(item.max * 0.6).toFixed(1)} คะแนน</option>
-          <option value="0.4">ต้องปรับปรุง (*0.4) = ${(item.max * 0.4).toFixed(1)} คะแนน</option>
-          <option value="0.2">ต้องปรับปรุงอย่างมาก (*0.2) = ${(item.max * 0.2).toFixed(1)} คะแนน</option>
-        </select>`;
-    } else if (cfg.mode === 'scale4') {
-      inputHtml = `
-        <select class="score-input" data-max="${item.max}" onchange="calcTotal()">
-          <option value="1">ดีมาก (4)</option>
-          <option value="0.75">ดี (3)</option>
-          <option value="0.5">พอใช้ (2)</option>
-          <option value="0.25">ควรปรับปรุง (1)</option>
-          <option value="0">ประเมินไม่ได้</option>
-        </select>`;
-    } else {
-      inputHtml = `<input type="number" class="score-input" data-max="${item.max}" min="0" max="${item.max}" value="8" oninput="calcTotal()">`;
-    }
-    return `<div class="rubric-row"><label>${escapeHtml(item.name)} (เต็ม ${item.max})</label>${inputHtml}</div>`;
+  container.innerHTML = cfg.items.map(function (item, itemIndex) {
+    const options = getRatingOptions(cfg.mode, item.max);
+    const optionsHtml = options.map(function (option) {
+      return `
+        <label class="rating-choice">
+          <input type="radio" class="score-input" name="score_${itemIndex}"
+            data-max="${item.max}" value="${option.value}" onchange="calcTotal()">
+          <span>${escapeHtml(option.label)}</span>
+        </label>`;
+    }).join('');
+
+    return `
+      <div class="rubric-row" data-item-index="${itemIndex}">
+        <label>${escapeHtml(item.name)} <span style="color:#64748b; font-weight:500;">(เต็ม ${item.max})</span></label>
+        <div class="rating-options">${optionsHtml}</div>
+      </div>`;
   }).join('');
 
   document.getElementById('evalComment').value = '';
@@ -523,16 +537,50 @@ function openEval(idx) {
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
+function getRatingOptions(mode, max) {
+  if (mode === 'weight') {
+    return [
+      { value: 1, label: `ดีมาก (${max})` },
+      { value: 0.8, label: `ดี (${formatScore(max * 0.8)})` },
+      { value: 0.6, label: `พอใช้ (${formatScore(max * 0.6)})` },
+      { value: 0.4, label: `ปรับปรุง (${formatScore(max * 0.4)})` },
+      { value: 0.2, label: `ปรับปรุงมาก (${formatScore(max * 0.2)})` }
+    ];
+  }
+
+  if (mode === 'scale4') {
+    return [
+      { value: 1, label: 'ดีมาก (4)' },
+      { value: 0.75, label: 'ดี (3)' },
+      { value: 0.5, label: 'พอใช้ (2)' },
+      { value: 0.25, label: 'ควรปรับปรุง (1)' },
+      { value: 0, label: 'ประเมินไม่ได้' }
+    ];
+  }
+
+  return Array.from({ length: max + 1 }, function (_, score) {
+    return { value: score, label: String(score) };
+  });
+}
+
+function formatScore(value) {
+  return Number.isInteger(value) ? String(value) : value.toFixed(1);
+}
+
 function calcTotal() {
   if (!activeEvalLog) return;
   const cfg = FORMS_CONFIG[activeEvalLog.formType];
   let total = 0;
-  document.querySelectorAll('.score-input').forEach(function (el) {
+  document.querySelectorAll('.score-input:checked').forEach(function (el) {
     const max = parseFloat(el.dataset.max);
     const value = parseFloat(el.value) || 0;
     total += cfg.mode === 'direct10' ? value : max * value;
   });
   document.getElementById('liveTotal').textContent = Math.round(total * 10) / 10;
+
+  const selectedCount = document.querySelectorAll('.score-input:checked').length;
+  const progress = document.getElementById('scoreProgress');
+  if (progress) progress.textContent = `เลือกแล้ว ${selectedCount}/${cfg.items.length} ข้อ`;
 }
 
 function closeEval() {
@@ -544,8 +592,23 @@ async function saveEvaluation() {
   if (!activeEvalLog) return;
   const cfg = FORMS_CONFIG[activeEvalLog.formType];
   const scores = [];
+  const rows = Array.from(document.querySelectorAll('.rubric-row'));
 
-  document.querySelectorAll('.score-input').forEach(function (el, index) {
+  if (rows.length !== cfg.items.length) {
+    return alert('แบบประเมินโหลดไม่สมบูรณ์ กรุณาปิดแล้วเปิดใหม่');
+  }
+
+  const incompleteIndex = rows.findIndex(function (row) {
+    return !row.querySelector('.score-input:checked');
+  });
+
+  if (incompleteIndex !== -1) {
+    rows[incompleteIndex].scrollIntoView({ behavior: 'smooth', block: 'center' });
+    return alert(`กรุณาเลือกผลประเมินข้อที่ ${incompleteIndex + 1}`);
+  }
+
+  rows.forEach(function (row, index) {
+    const el = row.querySelector('.score-input:checked');
     const max = parseFloat(el.dataset.max);
     const value = parseFloat(el.value) || 0;
     const earned = cfg.mode === 'direct10' ? value : Math.round(max * value * 10) / 10;
